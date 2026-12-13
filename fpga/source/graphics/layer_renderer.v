@@ -473,11 +473,12 @@ module layer_renderer(
         2'd3: tmp_pixel_color = cur_pixel_data_8bpp;
     endcase
 
-    // Apply palette offset
+    // Apply palette offset. Every mode but 1bpp tile mode, which gets its colours from the tile's attributes instead
+    // (1bpp bitmaps take the offset from H-Scroll (11:8) like the other bitmap modes).
     reg [7:0] cur_pixel_color;
     always @* begin
         cur_pixel_color[3:0] = tmp_pixel_color[3:0];
-        if (color_depth != 0 && tmp_pixel_color[7:4] == 0 && tmp_pixel_color[3:0] != 0) begin
+        if ((color_depth != 0 || bitmap_mode) && tmp_pixel_color[7:4] == 0 && tmp_pixel_color[3:0] != 0) begin
             cur_pixel_color[7:4] = {render_mapdata_r[7] | attr_mode, render_mapdata_r[6:4] };
         end else begin
             cur_pixel_color[7:4] = tmp_pixel_color[7:4];
