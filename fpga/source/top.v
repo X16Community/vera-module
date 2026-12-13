@@ -88,6 +88,7 @@ module top(
     reg        vram_addr_select_r,            vram_addr_select_next;
     reg  [5:0] dc_select_r,                   dc_select_next;
     reg        fpga_reconfigure_r,            fpga_reconfigure_next;
+    reg  [1:0] fpga_boot_image_r,             fpga_boot_image_next;
     reg        irq_enable_vsync_r,            irq_enable_vsync_next;
     reg        irq_enable_line_r,             irq_enable_line_next;
     reg        irq_enable_sprite_collision_r, irq_enable_sprite_collision_next;
@@ -285,6 +286,7 @@ module top(
         vram_addr_select_next            = vram_addr_select_r;
         dc_select_next                   = dc_select_r;
         fpga_reconfigure_next            = fpga_reconfigure_r;
+        fpga_boot_image_next             = fpga_boot_image_r;
         irq_enable_audio_fifo_low_next   = irq_enable_audio_fifo_low_r;
         irq_enable_vsync_next            = irq_enable_vsync_r;
         irq_enable_line_next             = irq_enable_line_r;
@@ -348,6 +350,8 @@ module top(
 
         if (do_write && access_addr == 5'h05) begin
             fpga_reconfigure_next = write_data[7];
+            if (write_data[7])
+                fpga_boot_image_next = write_data[1:0];  // the flash image to load: 0 is the one loaded at power on
             dc_select_next        = write_data[6:1];
             vram_addr_select_next = write_data[0];
         end
@@ -506,6 +510,7 @@ module top(
             vram_addr_select_r            <= 0;
             dc_select_r                   <= 0;
             fpga_reconfigure_r            <= 0;
+            fpga_boot_image_r             <= 0;
             sprites_enabled_r             <= 0;
             l0_enabled_r                  <= 0;
             l1_enabled_r                  <= 0;
@@ -564,6 +569,7 @@ module top(
             vram_addr_select_r            <= vram_addr_select_next;
             dc_select_r                   <= dc_select_next;
             fpga_reconfigure_r            <= fpga_reconfigure_next;
+            fpga_boot_image_r             <= fpga_boot_image_next;
             sprites_enabled_r             <= sprites_enabled_next;
             l0_enabled_r                  <= l0_enabled_next;
             l1_enabled_r                  <= l1_enabled_next;
@@ -1143,11 +1149,21 @@ module top(
     //////////////////////////////////////////////////////////////////////////
     // FPGA reconfiguration
     //////////////////////////////////////////////////////////////////////////
+    // Writing CTRL with bit 7 set reloads the FPGA from the image in bits 1:0. BOOT follows a clock behind, so the
+    // image is already steady when it rises.
+    reg fpga_boot_r;
+    always @(posedge clk or posedge reset) begin
+        if (reset)
+            fpga_boot_r <= 0;
+        else
+            fpga_boot_r <= fpga_reconfigure_r;
+    end
+
 `ifndef __ICARUS__
     WARMBOOT warmboot(
-        .S1(1'b0),
-        .S0(1'b0),
-        .BOOT(fpga_reconfigure_r));
+        .S1(fpga_boot_image_r[1]),
+        .S0(fpga_boot_image_r[0]),
+        .BOOT(fpga_boot_r));
 `endif
 
     //////////////////////////////////////////////////////////////////////////
