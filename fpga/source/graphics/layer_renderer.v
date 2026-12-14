@@ -123,66 +123,15 @@ module layer_renderer(
     wire  [3:0] vflipped_line_idx = cur_tile_vflip ? ~scrolled_line_idx[3:0] : scrolled_line_idx[3:0];
     wire  [1:0] hflipped_word_cnt = cur_tile_hflip ? ~word_cnt_r : word_cnt_r;
 
-    // Calculate tile address 1bpp
-    wire [14:0] tile_addr_1bpp_8x8    = {4'b0, cur_tile_idx, vflipped_line_idx[2]};
-    wire [14:0] tile_addr_1bpp_8x16   = {3'b0, cur_tile_idx, vflipped_line_idx[3:2]};
-    wire [14:0] tile_addr_1bpp_16x8   = {3'b0, cur_tile_idx, vflipped_line_idx[2:1]};
-    wire [14:0] tile_addr_1bpp_16x16  = {2'b0, cur_tile_idx, vflipped_line_idx[3:1]};
-    reg [14:0] tile_addr_1bpp;
-    always @* case ({tile_width, tile_height})
-        2'b00: tile_addr_1bpp = tile_addr_1bpp_8x8;
-        2'b01: tile_addr_1bpp = tile_addr_1bpp_8x16;
-        2'b10: tile_addr_1bpp = tile_addr_1bpp_16x8;
-        2'b11: tile_addr_1bpp = tile_addr_1bpp_16x16;
-    endcase
-
-    // Calculate tile address 2bpp
-    wire [14:0] tile_addr_2bpp_8x8   = {3'b0, cur_tile_idx, vflipped_line_idx[2:1]};
-    wire [14:0] tile_addr_2bpp_8x16  = {2'b0, cur_tile_idx, vflipped_line_idx[3:1]};
-    wire [14:0] tile_addr_2bpp_16x8  = {2'b0, cur_tile_idx, vflipped_line_idx[2:0]};
-    wire [14:0] tile_addr_2bpp_16x16 = {1'b0, cur_tile_idx, vflipped_line_idx[3:0]};
-    reg [14:0] tile_addr_2bpp;
-    always @* case ({tile_width, tile_height})
-        2'b00: tile_addr_2bpp = tile_addr_2bpp_8x8;
-        2'b01: tile_addr_2bpp = tile_addr_2bpp_8x16;
-        2'b10: tile_addr_2bpp = tile_addr_2bpp_16x8;
-        2'b11: tile_addr_2bpp = tile_addr_2bpp_16x16;
-    endcase
-
-    // Calculate tile address 4bpp
-    wire [14:0] tile_addr_4bpp_8x8   = {2'b0, cur_tile_idx, vflipped_line_idx[2:0]};
-    wire [14:0] tile_addr_4bpp_8x16  = {1'b0, cur_tile_idx, vflipped_line_idx[3:0]};
-    wire [14:0] tile_addr_4bpp_16x8  = {1'b0, cur_tile_idx, vflipped_line_idx[2:0], hflipped_word_cnt[0]};
-    wire [14:0] tile_addr_4bpp_16x16 = {      cur_tile_idx, vflipped_line_idx[3:0], hflipped_word_cnt[0]};
-    reg  [14:0] tile_addr_4bpp;
-    always @* case ({tile_width, tile_height})
-        2'b00: tile_addr_4bpp = tile_addr_4bpp_8x8;
-        2'b01: tile_addr_4bpp = tile_addr_4bpp_8x16;
-        2'b10: tile_addr_4bpp = tile_addr_4bpp_16x8;
-        2'b11: tile_addr_4bpp = tile_addr_4bpp_16x16;
-    endcase
-
-    // Calculate tile address 8bpp
-    wire [14:0] tile_addr_8bpp_8x8   = {1'b0, cur_tile_idx, vflipped_line_idx[2:0], hflipped_word_cnt[0]};
-    wire [14:0] tile_addr_8bpp_8x16  = {      cur_tile_idx, vflipped_line_idx[3:0], hflipped_word_cnt[0]};
-    wire [14:0] tile_addr_8bpp_16x8  = {      cur_tile_idx, vflipped_line_idx[2:0], hflipped_word_cnt[1:0]};
-    wire [14:0] tile_addr_8bpp_16x16 = { cur_tile_idx[8:0], vflipped_line_idx[3:0], hflipped_word_cnt[1:0]};
-    reg  [14:0] tile_addr_8bpp;
-    always @* case ({tile_width, tile_height})
-        2'b00: tile_addr_8bpp = tile_addr_8bpp_8x8;
-        2'b01: tile_addr_8bpp = tile_addr_8bpp_8x16;
-        2'b10: tile_addr_8bpp = tile_addr_8bpp_16x8;
-        2'b11: tile_addr_8bpp = tile_addr_8bpp_16x16;
-    endcase
-
-    // Select tile address based on color depth
-    reg  [14:0] tile_addr_xbpp;
-    always @* case (color_depth)
-        2'd0: tile_addr_xbpp = tile_addr_1bpp;
-        2'd1: tile_addr_xbpp = tile_addr_2bpp;
-        2'd2: tile_addr_xbpp = tile_addr_4bpp;
-        2'd3: tile_addr_xbpp = tile_addr_8bpp;
-    endcase
+    // Calculate the tile address, in 32-bit words from the tile base. A tile is 2 << (depth + width + height) words.
+    // A line of it is 1 << (depth + width) bytes, so line n starts (n << (depth + width)) / 4 words in, and in lines
+    // of 8 or 16 bytes the word counter picks the word. (1bpp tiles have an 8-bit index and no flips: see above.)
+    wire  [3:0] tile_line = tile_height ? vflipped_line_idx[3:0] : {1'b0, vflipped_line_idx[2:0]};
+    wire  [2:0] line_shift = {1'b0, color_depth} + {2'b0, tile_width};
+    wire  [7:0] tile_line_bytes = {4'b0, tile_line} << line_shift;
+    wire  [1:0] tile_word = line_shift == 3'd4 ? hflipped_word_cnt : line_shift == 3'd3 ? {1'b0, hflipped_word_cnt[0]} : 2'b0;
+    wire  [2:0] tile_shift = 3'd1 + {1'b0, color_depth} + {2'b0, tile_width} + {2'b0, tile_height};
+    wire [14:0] tile_addr_xbpp = ({5'b0, cur_tile_idx} << tile_shift) | {9'b0, tile_line_bytes[7:2]} | {13'b0, tile_word};
 
     // Calculate actual tile address
     wire [14:0] tile_addr = {tile_baseaddr, 7'b0} + tile_addr_xbpp;
