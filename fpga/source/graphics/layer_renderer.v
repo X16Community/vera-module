@@ -123,66 +123,23 @@ module layer_renderer(
     wire  [3:0] vflipped_line_idx = cur_tile_vflip ? ~scrolled_line_idx[3:0] : scrolled_line_idx[3:0];
     wire  [1:0] hflipped_word_cnt = cur_tile_hflip ? ~word_cnt_r : word_cnt_r;
 
-    // Calculate tile address 1bpp
-    wire [14:0] tile_addr_1bpp_8x8    = {4'b0, cur_tile_idx, vflipped_line_idx[2]};
-    wire [14:0] tile_addr_1bpp_8x16   = {3'b0, cur_tile_idx, vflipped_line_idx[3:2]};
-    wire [14:0] tile_addr_1bpp_16x8   = {3'b0, cur_tile_idx, vflipped_line_idx[2:1]};
-    wire [14:0] tile_addr_1bpp_16x16  = {2'b0, cur_tile_idx, vflipped_line_idx[3:1]};
-    reg [14:0] tile_addr_1bpp;
-    always @* case ({tile_width, tile_height})
-        2'b00: tile_addr_1bpp = tile_addr_1bpp_8x8;
-        2'b01: tile_addr_1bpp = tile_addr_1bpp_8x16;
-        2'b10: tile_addr_1bpp = tile_addr_1bpp_16x8;
-        2'b11: tile_addr_1bpp = tile_addr_1bpp_16x16;
-    endcase
-
-    // Calculate tile address 2bpp
-    wire [14:0] tile_addr_2bpp_8x8   = {3'b0, cur_tile_idx, vflipped_line_idx[2:1]};
-    wire [14:0] tile_addr_2bpp_8x16  = {2'b0, cur_tile_idx, vflipped_line_idx[3:1]};
-    wire [14:0] tile_addr_2bpp_16x8  = {2'b0, cur_tile_idx, vflipped_line_idx[2:0]};
-    wire [14:0] tile_addr_2bpp_16x16 = {1'b0, cur_tile_idx, vflipped_line_idx[3:0]};
-    reg [14:0] tile_addr_2bpp;
-    always @* case ({tile_width, tile_height})
-        2'b00: tile_addr_2bpp = tile_addr_2bpp_8x8;
-        2'b01: tile_addr_2bpp = tile_addr_2bpp_8x16;
-        2'b10: tile_addr_2bpp = tile_addr_2bpp_16x8;
-        2'b11: tile_addr_2bpp = tile_addr_2bpp_16x16;
-    endcase
-
-    // Calculate tile address 4bpp
-    wire [14:0] tile_addr_4bpp_8x8   = {2'b0, cur_tile_idx, vflipped_line_idx[2:0]};
-    wire [14:0] tile_addr_4bpp_8x16  = {1'b0, cur_tile_idx, vflipped_line_idx[3:0]};
-    wire [14:0] tile_addr_4bpp_16x8  = {1'b0, cur_tile_idx, vflipped_line_idx[2:0], hflipped_word_cnt[0]};
-    wire [14:0] tile_addr_4bpp_16x16 = {      cur_tile_idx, vflipped_line_idx[3:0], hflipped_word_cnt[0]};
-    reg  [14:0] tile_addr_4bpp;
-    always @* case ({tile_width, tile_height})
-        2'b00: tile_addr_4bpp = tile_addr_4bpp_8x8;
-        2'b01: tile_addr_4bpp = tile_addr_4bpp_8x16;
-        2'b10: tile_addr_4bpp = tile_addr_4bpp_16x8;
-        2'b11: tile_addr_4bpp = tile_addr_4bpp_16x16;
-    endcase
-
-    // Calculate tile address 8bpp
-    wire [14:0] tile_addr_8bpp_8x8   = {1'b0, cur_tile_idx, vflipped_line_idx[2:0], hflipped_word_cnt[0]};
-    wire [14:0] tile_addr_8bpp_8x16  = {      cur_tile_idx, vflipped_line_idx[3:0], hflipped_word_cnt[0]};
-    wire [14:0] tile_addr_8bpp_16x8  = {      cur_tile_idx, vflipped_line_idx[2:0], hflipped_word_cnt[1:0]};
-    wire [14:0] tile_addr_8bpp_16x16 = { cur_tile_idx[8:0], vflipped_line_idx[3:0], hflipped_word_cnt[1:0]};
-    reg  [14:0] tile_addr_8bpp;
-    always @* case ({tile_width, tile_height})
-        2'b00: tile_addr_8bpp = tile_addr_8bpp_8x8;
-        2'b01: tile_addr_8bpp = tile_addr_8bpp_8x16;
-        2'b10: tile_addr_8bpp = tile_addr_8bpp_16x8;
-        2'b11: tile_addr_8bpp = tile_addr_8bpp_16x16;
-    endcase
-
-    // Select tile address based on color depth
-    reg  [14:0] tile_addr_xbpp;
-    always @* case (color_depth)
-        2'd0: tile_addr_xbpp = tile_addr_1bpp;
-        2'd1: tile_addr_xbpp = tile_addr_2bpp;
-        2'd2: tile_addr_xbpp = tile_addr_4bpp;
-        2'd3: tile_addr_xbpp = tile_addr_8bpp;
-    endcase
+    // Calculate the tile address, in 32-bit words from the tile base.
+    //
+    // This was 16 cases (4 depths x 4 tile sizes), each a different concatenation of the tile index, line and word,
+    // and multiplexers to pick one. They all follow one rule, so it's worked out from the rule instead, which LSE
+    // maps into 36 fewer LUTs. depth is color_depth (0-3 for 1, 2, 4, 8bpp), width and height are 0 for 8 and 1 for 16:
+    //   - a tile is 2 << (depth + width + height) words, so it starts at tile index << that many
+    //   - a line of it is 1 << (depth + width) bytes, so line n starts (n << (depth + width)) / 4 words in
+    //   - a line of 8 bytes is 2 words and of 16 bytes 4, and the (H flipped) word counter picks the word
+    // For example 4bpp 16x8: a tile is 2 << 3 = 16 words, a line 8 bytes (2 words), so the address is
+    // index << 4 | line << 1 | word[0], as the old case had it: {1'b0, cur_tile_idx, vflipped_line_idx[2:0], hflipped_word_cnt[0]}.
+    // (1bpp tiles have an 8-bit index and no flips: see above.)
+    wire  [3:0] tile_line = tile_height ? vflipped_line_idx[3:0] : {1'b0, vflipped_line_idx[2:0]};
+    wire  [2:0] line_shift = {1'b0, color_depth} + {2'b0, tile_width};
+    wire  [7:0] tile_line_bytes = {4'b0, tile_line} << line_shift;
+    wire  [1:0] tile_word = line_shift == 3'd4 ? hflipped_word_cnt : line_shift == 3'd3 ? {1'b0, hflipped_word_cnt[0]} : 2'b0;
+    wire  [2:0] tile_shift = 3'd1 + {1'b0, color_depth} + {2'b0, tile_width} + {2'b0, tile_height};
+    wire [14:0] tile_addr_xbpp = ({5'b0, cur_tile_idx} << tile_shift) | {9'b0, tile_line_bytes[7:2]} | {13'b0, tile_word};
 
     // Calculate actual tile address
     wire [14:0] tile_addr = {tile_baseaddr, 7'b0} + tile_addr_xbpp;
@@ -336,113 +293,28 @@ module layer_renderer(
 	// So we do an AND NOT with the lowest bit of lines_per_word_minus1 (which is only a 1 for 8 pixel wide tiled mode, for 2bpp)
     wire [3:0] hflipped_xcnt_2bpp = {hflipped_xcnt[3] &(~lines_per_word_minus1[0]), hflipped_xcnt[2:0]};
 
-    // Select current pixel for 1bpp modes
-    reg cur_pixel_data_1bpp;
-    always @* case (xcnt_r)
-        // Byte 0
-        5'd0:  cur_pixel_data_1bpp = render_data_r[7];
-        5'd1:  cur_pixel_data_1bpp = render_data_r[6];
-        5'd2:  cur_pixel_data_1bpp = render_data_r[5];
-        5'd3:  cur_pixel_data_1bpp = render_data_r[4];
-        5'd4:  cur_pixel_data_1bpp = render_data_r[3];
-        5'd5:  cur_pixel_data_1bpp = render_data_r[2];
-        5'd6:  cur_pixel_data_1bpp = render_data_r[1];
-        5'd7:  cur_pixel_data_1bpp = render_data_r[0];
-
-        // Byte 1
-        5'd8:  cur_pixel_data_1bpp = render_data_r[15];
-        5'd9:  cur_pixel_data_1bpp = render_data_r[14];
-        5'd10: cur_pixel_data_1bpp = render_data_r[13];
-        5'd11: cur_pixel_data_1bpp = render_data_r[12];
-        5'd12: cur_pixel_data_1bpp = render_data_r[11];
-        5'd13: cur_pixel_data_1bpp = render_data_r[10];
-        5'd14: cur_pixel_data_1bpp = render_data_r[9];
-        5'd15: cur_pixel_data_1bpp = render_data_r[8];
-
-        // Byte 2
-        5'd16: cur_pixel_data_1bpp = render_data_r[23];
-        5'd17: cur_pixel_data_1bpp = render_data_r[22];
-        5'd18: cur_pixel_data_1bpp = render_data_r[21];
-        5'd19: cur_pixel_data_1bpp = render_data_r[20];
-        5'd20: cur_pixel_data_1bpp = render_data_r[19];
-        5'd21: cur_pixel_data_1bpp = render_data_r[18];
-        5'd22: cur_pixel_data_1bpp = render_data_r[17];
-        5'd23: cur_pixel_data_1bpp = render_data_r[16];
-
-        // Byte 3
-        5'd24: cur_pixel_data_1bpp = render_data_r[31];
-        5'd25: cur_pixel_data_1bpp = render_data_r[30];
-        5'd26: cur_pixel_data_1bpp = render_data_r[29];
-        5'd27: cur_pixel_data_1bpp = render_data_r[28];
-        5'd28: cur_pixel_data_1bpp = render_data_r[27];
-        5'd29: cur_pixel_data_1bpp = render_data_r[26];
-        5'd30: cur_pixel_data_1bpp = render_data_r[25];
-        5'd31: cur_pixel_data_1bpp = render_data_r[24];
+    // Select the current pixel.
+    //
+    // This was four case statements, one for each depth (a 32, 16, 8 and 4 way multiplexer), and then a multiplexer
+    // to pick between them. But every depth takes its pixel from a position in the 32-bit word, with the pixels in
+    // each byte from the top bits down, so one 32-bit shift does all four, and LSE maps it into 10 fewer LUTs.
+    // The shift is the pixel counter's bits rearranged for the depth: the byte (x / pixels per byte) times 8, plus
+    // the pixel's place in the byte counted from the top (the inverted low bits). For example 4bpp pixel 3 is the low
+    // nibble of byte 1: {01, ~1, 00} = 8, so bits 11:8, as the old case had it. The H flip is already in
+    // hflipped_xcnt. 1bpp uses xcnt_r, as 1bpp has no H flip.
+    reg [4:0] pixel_shift;
+    always @* case (color_depth)
+        2'd0: pixel_shift = {xcnt_r[4:3], ~xcnt_r[2:0]};                             // 1bpp: byte x/8, bit 7 - x%8
+        2'd1: pixel_shift = {hflipped_xcnt_2bpp[3:2], ~hflipped_xcnt_2bpp[1:0], 1'b0};  // 2bpp: byte x/4, bits 6 - 2(x%4)
+        2'd2: pixel_shift = {hflipped_xcnt[2:1], ~hflipped_xcnt[0], 2'b0};            // 4bpp: byte x/2, high nibble first
+        2'd3: pixel_shift = {hflipped_xcnt[1:0], 3'b0};                               // 8bpp: byte x
     endcase
+    wire [31:0] pixel_shifted = render_data_r >> pixel_shift;
 
-    // Select current pixel for 2bpp modes
-    reg [1:0] cur_pixel_data_2bpp;
-    always @* case (hflipped_xcnt_2bpp[3:0])
-        // Byte 0
-        4'd0:  cur_pixel_data_2bpp = render_data_r[7:6];
-        4'd1:  cur_pixel_data_2bpp = render_data_r[5:4];
-        4'd2:  cur_pixel_data_2bpp = render_data_r[3:2];
-        4'd3:  cur_pixel_data_2bpp = render_data_r[1:0];
-
-        // Byte 1
-        4'd4:  cur_pixel_data_2bpp = render_data_r[15:14];
-        4'd5:  cur_pixel_data_2bpp = render_data_r[13:12];
-        4'd6:  cur_pixel_data_2bpp = render_data_r[11:10];
-        4'd7:  cur_pixel_data_2bpp = render_data_r[9:8];
-
-        // Byte 2
-        4'd8:  cur_pixel_data_2bpp = render_data_r[23:22];
-        4'd9:  cur_pixel_data_2bpp = render_data_r[21:20];
-        4'd10: cur_pixel_data_2bpp = render_data_r[19:18];
-        4'd11: cur_pixel_data_2bpp = render_data_r[17:16];
-
-        // Byte 3
-        4'd12: cur_pixel_data_2bpp = render_data_r[31:30];
-        4'd13: cur_pixel_data_2bpp = render_data_r[29:28];
-        4'd14: cur_pixel_data_2bpp = render_data_r[27:26];
-        4'd15: cur_pixel_data_2bpp = render_data_r[25:24];
-    endcase
-
-    // Select current pixel for 4bpp modes
-    reg [3:0] cur_pixel_data_4bpp;
-    always @* case (hflipped_xcnt[2:0])
-        // Byte 0
-        3'd0: cur_pixel_data_4bpp = render_data_r[7:4];
-        3'd1: cur_pixel_data_4bpp = render_data_r[3:0];
-
-        // Byte 1
-        3'd2: cur_pixel_data_4bpp = render_data_r[15:12];
-        3'd3: cur_pixel_data_4bpp = render_data_r[11:8];
-
-        // Byte 2
-        3'd4: cur_pixel_data_4bpp = render_data_r[23:20];
-        3'd5: cur_pixel_data_4bpp = render_data_r[19:16];
-
-        // Byte 3
-        3'd6: cur_pixel_data_4bpp = render_data_r[31:28];
-        3'd7: cur_pixel_data_4bpp = render_data_r[27:24];
-    endcase
-
-    // Select current pixel for 8bpp modes
-    reg [7:0] cur_pixel_data_8bpp;
-    always @* case (hflipped_xcnt[1:0])
-        // Byte 0
-        3'd0: cur_pixel_data_8bpp = render_data_r[7:0];
-
-        // Byte 1
-        3'd1: cur_pixel_data_8bpp = render_data_r[15:8];
-
-        // Byte 2
-        3'd2: cur_pixel_data_8bpp = render_data_r[23:16];
-
-        // Byte 3
-        3'd3: cur_pixel_data_8bpp = render_data_r[31:24];
-    endcase
+    wire       cur_pixel_data_1bpp = pixel_shifted[0];
+    wire [1:0] cur_pixel_data_2bpp = pixel_shifted[1:0];
+    wire [3:0] cur_pixel_data_4bpp = pixel_shifted[3:0];
+    wire [7:0] cur_pixel_data_8bpp = pixel_shifted[7:0];
 
     // Select current pixel based on current color depth
     reg [7:0] tmp_pixel_color;
@@ -473,11 +345,12 @@ module layer_renderer(
         2'd3: tmp_pixel_color = cur_pixel_data_8bpp;
     endcase
 
-    // Apply palette offset
+    // Apply palette offset. Every mode but 1bpp tile mode, which gets its colours from the tile's attributes instead
+    // (1bpp bitmaps take the offset from H-Scroll (11:8) like the other bitmap modes).
     reg [7:0] cur_pixel_color;
     always @* begin
         cur_pixel_color[3:0] = tmp_pixel_color[3:0];
-        if (color_depth != 0 && tmp_pixel_color[7:4] == 0 && tmp_pixel_color[3:0] != 0) begin
+        if ((color_depth != 0 || bitmap_mode) && tmp_pixel_color[7:4] == 0 && tmp_pixel_color[3:0] != 0) begin
             cur_pixel_color[7:4] = {render_mapdata_r[7] | attr_mode, render_mapdata_r[6:4] };
         end else begin
             cur_pixel_color[7:4] = tmp_pixel_color[7:4];

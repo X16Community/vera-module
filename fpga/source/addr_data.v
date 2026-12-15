@@ -277,11 +277,20 @@ module addr_data(
     // Note: we are sign extending here, since it might be a negative number
     wire [16:0] vram_addr_0_incr_decr_0  = vram_addr_0_r + { {6{incr_decr_0[10]}}, incr_decr_0} /* synthesis syn_keep=1 */;
     wire [16:0] vram_addr_1_incr_decr_1  = vram_addr_1_r + { {6{incr_decr_1[10]}}, incr_decr_1} /* synthesis syn_keep=1 */;
-    wire [16:0] vram_addr_1_incr_decr_10 = vram_addr_1_incr_decr_1 + { {6{incr_decr_0[10]}}, incr_decr_0};
-
      // We *flip* the nibble-bit if a nibble-incrementer is active
     wire        vram_addr_nib_0_incr_decr_0  = vram_addr_nib_0_r ^ (fx_4bit_mode_r && vram_addr_nib_incr_0_r && !vram_addr_incr_0_r);
     wire        vram_addr_nib_1_incr_decr_1  = vram_addr_nib_1_r ^ (fx_4bit_mode_r && vram_addr_nib_incr_1_r && !vram_addr_incr_1_r);
+
+    // In line draw mode, ADDR0's increment is added to ADDR1 as well when the x position overflows. When that's a nibble
+    // increment (4-bit mode), it has to step ADDR1's nibble, after ADDR1's own increment, and carry into ADDR1's byte from
+    // that nibble. Using ADDR0's nibble, as incr_decr_0 does, leaves ADDR1's nibble where it was, so steep lines in
+    // 4-bit mode didn't move across.
+    wire        addr_0_nibble_step = fx_4bit_mode_r && vram_addr_nib_incr_0_r && !vram_addr_incr_0_r;
+    wire signed [10:0] incr_decr_0_on_1 = !addr_0_nibble_step ? incr_decr_0 :
+                                          vram_addr_decr_0_r  ? (vram_addr_nib_1_incr_decr_1 ? 11'd0 : -11'd1) :
+                                                                (vram_addr_nib_1_incr_decr_1 ? 11'd1 : 11'd0);
+    wire [16:0] vram_addr_1_incr_decr_10 = vram_addr_1_incr_decr_1 + { {6{incr_decr_0_on_1[10]}}, incr_decr_0_on_1};
+    wire        vram_addr_nib_1_incr_decr_10 = vram_addr_nib_1_incr_decr_1 ^ addr_0_nibble_step;
 
     //////////////////////////////////////////////////////////////////////////
     // Internal registers
@@ -918,7 +927,7 @@ module addr_data(
             ADDR1_INCR_1_AND_0: begin
                 // We increment addr1 with both its own incrementer as well as the incrementer of addr0
                 vram_addr_1_next = vram_addr_1_incr_decr_10;
-                vram_addr_nib_1_next = vram_addr_nib_1_incr_decr_1;
+                vram_addr_nib_1_next = vram_addr_nib_1_incr_decr_10;
             end
             ADDR1_TILEDATA: begin
                 // We use the tile index we just looked up from the tilemap
