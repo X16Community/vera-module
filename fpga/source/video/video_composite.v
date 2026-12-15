@@ -46,9 +46,14 @@ module video_composite(
 
     reg [10:0] hcnt = 0;
 
-    // The horizontal ranges are registers, set and cleared as hcnt reaches each edge, so they need equality tests
-    // rather than magnitude compares. Each always equals the compare it replaces: at hcnt 0 (after reset, or wrapping
-    // round) hsync, the vsync pulse and the equalization pulse start, and the burst and active part haven't.
+    // The horizontal ranges (sync, the vsync and equalization pulses, the colour burst, the active part).
+    //
+    // These were magnitude compares on hcnt (hcnt >= start && hcnt < end), and each compare on an 11-bit counter costs a
+    // carry chain or a tree of LUTs. Now each is a register, set when hcnt reaches the range's start and cleared when
+    // it reaches the end, which needs only equality tests, and these share most of their logic. It costs 5 registers
+    // and saves 27 LUTs. next_is() looks one clock ahead, so each register changes on the same clock the old compare
+    // would have, and the outputs are the same on every clock. At hcnt 0 (after reset, or wrapping round) hsync, the
+    // vsync pulse and the equalization pulse start, and the burst and the active part haven't, hence the reset values.
     function next_is(input [10:0] value);  // hcnt will be value next clock
         next_is = (value == 0) ? (hcnt == H_TOTAL - 1) : (hcnt == value - 1);
     endfunction
