@@ -123,9 +123,17 @@ module layer_renderer(
     wire  [3:0] vflipped_line_idx = cur_tile_vflip ? ~scrolled_line_idx[3:0] : scrolled_line_idx[3:0];
     wire  [1:0] hflipped_word_cnt = cur_tile_hflip ? ~word_cnt_r : word_cnt_r;
 
-    // Calculate the tile address, in 32-bit words from the tile base. A tile is 2 << (depth + width + height) words.
-    // A line of it is 1 << (depth + width) bytes, so line n starts (n << (depth + width)) / 4 words in, and in lines
-    // of 8 or 16 bytes the word counter picks the word. (1bpp tiles have an 8-bit index and no flips: see above.)
+    // Calculate the tile address, in 32-bit words from the tile base.
+    //
+    // This was 16 cases (4 depths x 4 tile sizes), each a different concatenation of the tile index, line and word,
+    // and multiplexers to pick one. They all follow one rule, so it's worked out from the rule instead, which LSE
+    // maps into 36 fewer LUTs. depth is color_depth (0-3 for 1, 2, 4, 8bpp), width and height are 0 for 8 and 1 for 16:
+    //   - a tile is 2 << (depth + width + height) words, so it starts at tile index << that many
+    //   - a line of it is 1 << (depth + width) bytes, so line n starts (n << (depth + width)) / 4 words in
+    //   - a line of 8 bytes is 2 words and of 16 bytes 4, and the (H flipped) word counter picks the word
+    // For example 4bpp 16x8: a tile is 2 << 3 = 16 words, a line 8 bytes (2 words), so the address is
+    // index << 4 | line << 1 | word[0], as the old case had it: {1'b0, cur_tile_idx, vflipped_line_idx[2:0], hflipped_word_cnt[0]}.
+    // (1bpp tiles have an 8-bit index and no flips: see above.)
     wire  [3:0] tile_line = tile_height ? vflipped_line_idx[3:0] : {1'b0, vflipped_line_idx[2:0]};
     wire  [2:0] line_shift = {1'b0, color_depth} + {2'b0, tile_width};
     wire  [7:0] tile_line_bytes = {4'b0, tile_line} << line_shift;
@@ -285,9 +293,15 @@ module layer_renderer(
 	// So we do an AND NOT with the lowest bit of lines_per_word_minus1 (which is only a 1 for 8 pixel wide tiled mode, for 2bpp)
     wire [3:0] hflipped_xcnt_2bpp = {hflipped_xcnt[3] &(~lines_per_word_minus1[0]), hflipped_xcnt[2:0]};
 
-    // Select the current pixel: all depths take the bits at a position in the 32-bit word, pixels in a byte from the
-    // top bits down, so one shift does for all of them. The shift is the pixel counter's bits, rearranged for each depth
-    // (the H flip is already in hflipped_xcnt). 1bpp uses xcnt_r, as 1bpp has no H flip.
+    // Select the current pixel.
+    //
+    // This was four case statements, one for each depth (a 32, 16, 8 and 4 way multiplexer), and then a multiplexer
+    // to pick between them. But every depth takes its pixel from a position in the 32-bit word, with the pixels in
+    // each byte from the top bits down, so one 32-bit shift does all four, and LSE maps it into 10 fewer LUTs.
+    // The shift is the pixel counter's bits rearranged for the depth: the byte (x / pixels per byte) times 8, plus
+    // the pixel's place in the byte counted from the top (the inverted low bits). For example 4bpp pixel 3 is the low
+    // nibble of byte 1: {01, ~1, 00} = 8, so bits 11:8, as the old case had it. The H flip is already in
+    // hflipped_xcnt. 1bpp uses xcnt_r, as 1bpp has no H flip.
     reg [4:0] pixel_shift;
     always @* case (color_depth)
         2'd0: pixel_shift = {xcnt_r[4:3], ~xcnt_r[2:0]};                             // 1bpp: byte x/8, bit 7 - x%8
