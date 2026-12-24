@@ -264,7 +264,21 @@ module top(
 
     wire do_read  = bus_read_r[2:1] == 2'b10;
     wire do_write = bus_write_r[2:1] == 2'b10;
-    wire [4:0] access_addr = do_write ? wraddr_r : rdaddr_r;
+
+    // A read or write is handled 2-3 clocks after it ends. On back to back bus cycles (a 65C816 16-bit load or store)
+    // the next access has started by then and changed rdaddr_r or wraddr_r. So take a copy of the address when the
+    // access starts (seen 2-3 clocks in, when the address has long been captured and won't change until the next
+    // access starts) and handle the access with that. This adds nothing clocked by the bus strobes.
+    reg [4:0] rdaddr_seen_r;
+    reg [4:0] wraddr_seen_r;
+    always @(posedge clk) begin
+        if (bus_read_r[2:1] == 2'b01)
+            rdaddr_seen_r <= rdaddr_r;
+        if (bus_write_r[2:1] == 2'b01)
+            wraddr_seen_r <= wraddr_r;
+    end
+
+    wire [4:0] access_addr = do_write ? wraddr_seen_r : rdaddr_seen_r;
     wire [7:0] write_data  = wrdata_r;
 
     always @* begin

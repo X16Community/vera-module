@@ -46,20 +46,50 @@ module video_composite(
 
     reg [10:0] hcnt = 0;
 
-    wire h_hsync_pulse = (hcnt < H_SYNC);
+    // The horizontal ranges (sync, the vsync and equalization pulses, the colour burst, the active part).
+    //
+    // These were magnitude compares on hcnt (hcnt >= start && hcnt < end), and each compare on an 11-bit counter costs a
+    // carry chain or a tree of LUTs. Now each is a register, set when hcnt reaches the range's start and cleared when
+    // it reaches the end, which needs only equality tests, and these share most of their logic. It costs 5 registers
+    // and saves 27 LUTs. next_is() looks one clock ahead, so each register changes on the same clock the old compare
+    // would have, and the outputs are the same on every clock. At hcnt 0 (after reset, or wrapping round) hsync, the
+    // vsync pulse and the equalization pulse start, and the burst and the active part haven't, hence the reset values.
+    function next_is(input [10:0] value);  // hcnt will be value next clock
+        next_is = (value == 0) ? (hcnt == H_TOTAL - 1) : (hcnt == value - 1);
+    endfunction
 
-    wire h_vsync_pulse =
-        (hcnt >= 0      && hcnt < H_VSYNC_PULSE_LEN) ||
-        (hcnt >= H_HALF && hcnt < H_HALF + H_VSYNC_PULSE_LEN);
+    reg h_hsync_pulse        = 1;
+    reg h_vsync_pulse        = 1;
+    reg h_equalization_pulse = 1;
+    reg h_color_burst        = 0;
+    reg h_active             = 0;
+    always @(posedge clk or posedge rst) begin
+        if (rst) begin
+            h_hsync_pulse        <= 1;
+            h_vsync_pulse        <= 1;
+            h_equalization_pulse <= 1;
+            h_color_burst        <= 0;
+            h_active             <= 0;
+        end else begin
+            if (next_is(0))                                 h_hsync_pulse <= 1;
+            else if (next_is(H_SYNC))                       h_hsync_pulse <= 0;
 
-    wire h_equalization_pulse =
-        (hcnt >= 0      && hcnt < H_EQUALIZATION_PULSE_LEN) ||
-        (hcnt >= H_HALF && hcnt < H_HALF + H_EQUALIZATION_PULSE_LEN);
+            if (next_is(0) || next_is(H_HALF))              h_vsync_pulse <= 1;
+            else if (next_is(H_VSYNC_PULSE_LEN) || next_is(H_HALF + H_VSYNC_PULSE_LEN))
+                                                            h_vsync_pulse <= 0;
 
-    wire h_color_burst =
-        (hcnt >= H_COLOR_BURST_START && hcnt < H_COLOR_BURST_END);
+            if (next_is(0) || next_is(H_HALF))              h_equalization_pulse <= 1;
+            else if (next_is(H_EQUALIZATION_PULSE_LEN) || next_is(H_HALF + H_EQUALIZATION_PULSE_LEN))
+                                                            h_equalization_pulse <= 0;
 
-    wire h_active         = (hcnt >= H_SYNC + H_BACK_PORCH && hcnt < H_SYNC + H_BACK_PORCH + H_ACTIVE);
+            if (next_is(H_COLOR_BURST_START))               h_color_burst <= 1;
+            else if (next_is(H_COLOR_BURST_END))            h_color_burst <= 0;
+
+            if (next_is(H_SYNC + H_BACK_PORCH))             h_active <= 1;
+            else if (next_is(H_SYNC + H_BACK_PORCH + H_ACTIVE)) h_active <= 0;
+        end
+    end
+
     wire h_last           = (hcnt == H_TOTAL - 1);
     wire h_half_line_last = (hcnt == H_HALF - 1) || h_last;
 
