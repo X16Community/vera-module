@@ -322,6 +322,11 @@ module layer_renderer(
                 word_cnt_r      <= 0;
 
                 bitmap_addr_r   <= bitmap_line_addr;
+
+                // If the last line wasn't finished, drop what's left of it: the word waiting to be drawn, which would
+                // move this whole line right, and any VRAM request, whose data would be used as this line's first word.
+                render_start    <= 0;
+                bus_strobe_r    <= 0;
             end
         end
     end
